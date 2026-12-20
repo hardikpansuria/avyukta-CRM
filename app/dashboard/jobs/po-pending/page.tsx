@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { QuotationLink } from "../quotation-link";
 import { useEffect, useMemo, useState } from "react";
 import {
   FilePlus2Icon,
@@ -206,7 +207,7 @@ export default function PoPendingPage() {
                     {jobs.map((job) => (
                       <TableRow key={job.id}>
                         <TableCell className="font-medium">
-                          {job.quotation?.quotation_number ?? "-"}
+                          <QuotationLink quotation={job.quotation} />
                         </TableCell>
                         <TableCell>
                           {job.quotation?.revision_number ?? 0}
@@ -260,7 +261,7 @@ export default function PoPendingPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="font-medium">
-                            {job.quotation?.quotation_number ?? "-"} · Rev{" "}
+                            <QuotationLink quotation={job.quotation} /> · Rev{" "}
                             {job.quotation?.revision_number ?? 0}
                           </p>
                           <p className="text-sm text-zinc-500">

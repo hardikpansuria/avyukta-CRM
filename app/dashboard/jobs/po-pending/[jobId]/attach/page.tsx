@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { QuotationLink } from "../../../quotation-link";
 import { useParams, useRouter } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -42,7 +43,7 @@ function money(value: number, currency: string) {
   }).format(value);
 }
 
-function ReadOnlyField({ label, value }: { label: string; value: string }) {
+function ReadOnlyField({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
       <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">
@@ -283,7 +284,7 @@ export default function AttachPurchaseOrderPage() {
               <CardContent className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 <ReadOnlyField
                   label="Quotation Number"
-                  value={job.quotation?.quotation_number ?? "-"}
+                  value={<QuotationLink quotation={job.quotation} />}
                 />
                 <ReadOnlyField
                   label="Revision Number"

@@ -60,6 +60,28 @@ export async function PATCH(
   if (scopeDenied) return scopeDenied;
 
   const currentStatus = String(existingQuotation.status ?? "draft");
+  // Keep this separate from the ordinary forward-only status changes.
+  if (currentStatus === "accepted" && nextStatus === "sent") {
+    const jobId = (body as Record<string, unknown>).undo_pending_job_id;
+    if (typeof jobId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(jobId)) {
+      return jsonError("Confirm the specific PO Pending job to undo acceptance.", 409);
+    }
+    const { data, error } = await admin.rpc("undo_pending_acceptance", {
+      p_org: session.org_id,
+      p_quotation: id,
+      p_job: jobId,
+      p_actor: session.user.id,
+      p_sales_rep: existingQuotation.sales_rep_id ?? null,
+    });
+    if (error || !data) {
+      if (error?.code === "23503" || error?.code === "P0001") {
+        return jsonError("This job has changed or has linked records. Refresh the quotation before trying again.", 409);
+      }
+      return jsonError("Unable to undo acceptance. Refresh to verify the current status.", 500);
+    }
+    return NextResponse.json({ quotation: data, acceptance_undone: true });
+  }
+
   if (currentStatus === nextStatus) {
     return NextResponse.json({
       quotation: existingQuotation,

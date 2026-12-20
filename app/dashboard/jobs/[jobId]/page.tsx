@@ -2,6 +2,7 @@
 import { invoiceLabel } from "@/lib/invoices/payments";
 
 import Link from "next/link";
+import { QuotationLink } from "../quotation-link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
@@ -53,6 +54,7 @@ type JobDetail = {
   job_status: string;
   accepted_at?: string | null;
   quotation?: {
+    id: string;
     quotation_number?: string | null;
     revision_number?: number | string | null;
     project_name?: string | null;
@@ -144,7 +146,7 @@ function Summary({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
       <dt className="text-xs uppercase tracking-wide text-zinc-500">{label}</dt>
@@ -314,7 +316,7 @@ export default function JobDetailPage() {
             />
             <Detail
               label="Quotation Number"
-              value={job.quotation?.quotation_number ?? "-"}
+              value={<QuotationLink quotation={job.quotation} />}
             />
             <Detail
               label="Revision"

@@ -111,6 +111,7 @@ type QuotationDetail = {
   series_revisions?: SeriesRevision[];
   revision_audit?: AuditEvent[];
   tax_warning?: string | null;
+  can_undo_acceptance?: boolean;
   revision_job?: {
     id: string;
     job_number?: string | null;
@@ -451,6 +452,11 @@ export default function QuotationDetailPage() {
       quotation.status,
       detail.revision_job?.job_status,
     );
+  const undoJobId = detail.can_undo_acceptance && quotation.status === "accepted" &&
+    detail.revision_job?.job_status === "po_pending" &&
+    detail.revision_job.latest_accepted_quotation_id === quotation.id
+    ? detail.revision_job.id : null;
+  const undoingAcceptance = Boolean(undoJobId && pendingStatus === "sent");
   const canCreateRevision =
     quotation.status === "sent" || isPostAcceptanceRevision;
   const revisionAcceptanceReview = detail.revision_acceptance_review ?? null;
@@ -477,6 +483,7 @@ export default function QuotationDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: confirmedStatus,
+          ...(undoingAcceptance ? { undo_pending_job_id: undoJobId } : {}),
           ...(isRevisionAcceptance
             ? { confirmed_total: revisedTotalConfirmation }
             : {}),
@@ -505,7 +512,9 @@ export default function QuotationDetailPage() {
       setStatusDialogOpen(false);
       setRevisedTotalConfirmation("");
       setSuccessMessage(
-        payload.job_created
+        undoingAcceptance
+          ? "Acceptance undone. The PO Pending job was removed and the quotation is back to Sent."
+          : payload.job_created
           ? "Quotation accepted. A PO Pending Job on the Go was created automatically."
           : payload.job_updated
             ? "Quotation revision accepted. The existing job, linked PO allocation, scopes, and billing balance now use this approved revision."
@@ -624,6 +633,12 @@ export default function QuotationDetailPage() {
               ? "Edit Customer Quotation"
               : "Prepare Customer Quotation"}
           </Button>
+          {undoJobId && (
+            <Button variant="outline" type="button" className="h-10 rounded-md"
+              disabled={isChangingStatus} onClick={() => selectPendingStatus("sent")}>
+              Undo Acceptance
+            </Button>
+          )}
           {canCreateRevision ? (
             <Button
               className="h-10 rounded-md"
@@ -916,7 +931,7 @@ export default function QuotationDetailPage() {
         <div className={cardClass}><div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Revision History</h2><Button size="sm" nativeButton={false} render={<Link href={`/dashboard/quotations/${quotation.id}/compare`} prefetch={false} />} variant="outline">Compare</Button></div><div className="mt-4 space-y-2">{revisions.map((item) => <Link className="block rounded-md border border-zinc-200 p-3 transition hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900" href={`/dashboard/quotations/${item.id}`} key={item.id} prefetch={false}><div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold">Rev {item.revision_number ?? 0}</span><span className="text-xs text-zinc-500">{item.is_locked ? "Locked" : "Editable"}</span></div><p className="mt-1 text-sm text-zinc-600">{Number(item.revision_number ?? 0) === 0 ? "Original Quotation" : `Purpose: ${item.revision_purpose || "—"}`}</p><p className="mt-1 text-xs text-zinc-500">{formatStatus(item.status)} · {formatDateTime(item.revision_created_at ?? item.created_at)} · {profileName(item.created_by_profile)}</p></Link>)}{revisions.length === 0 ? <p className="text-sm text-zinc-500">No revision history.</p> : null}</div></div>
       </section>
 
-      {auditHistory.length ? <section className="mt-6"><TimelineCard emptyText="No audit activity." items={auditHistory.map((event) => ({ id: event.id, title: `${formatStatus(event.event_type)} · Rev ${event.revision_number ?? 0}`, meta: `${formatDateTime(event.created_at)} · ${profileName(event.actor_profile)}`, body: event.metadata ? JSON.stringify(event.metadata) : undefined }))} title="Audit History" /></section> : null}
+      {auditHistory.length ? <section className="mt-6"><TimelineCard emptyText="No audit activity." items={auditHistory.map((event) => ({ id: event.id, title: `${formatStatus(event.event_type)} · Rev ${event.revision_number ?? 0}`, meta: `${formatDateTime(event.created_at)} · ${profileName(event.actor_profile)}`, body: event.metadata?.action === "undo_pending_acceptance" ? "Acceptance undone. Pending job removed and quotation returned to Sent." : event.metadata ? JSON.stringify(event.metadata) : undefined }))} title="Audit History" /></section> : null}
 
       <section className="mt-6">
         <div className={cardClass}>
@@ -1186,7 +1201,7 @@ export default function QuotationDetailPage() {
             <DialogTitle>
               {isRevisionAcceptance
                 ? "Review Revised Accepted Quotation"
-                : "Confirm Status Change"}
+                : undoingAcceptance ? "Undo acceptance?" : "Confirm Status Change"}
             </DialogTitle>
             <DialogDescription>
               {isRevisionAcceptance
@@ -1292,7 +1307,9 @@ export default function QuotationDetailPage() {
             </div>
           ) : pendingStatus ? (
             <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
-              {statusChangeWarning(pendingStatus)}
+              {undoingAcceptance
+                ? `This removes the PO Pending job for ${quotation.quotation_number} (revision ${quotation.revision_number ?? 0}). The quotation stays locked. Nothing will be resent to the customer.`
+                : statusChangeWarning(pendingStatus)}
             </p>
           ) : null}
           <DialogFooter>
@@ -1319,7 +1336,7 @@ export default function QuotationDetailPage() {
                   : "Changing Status..."
                 : isRevisionAcceptance
                   ? "Revise Accepted Quotation"
-                  : "Yes, Change Status"}
+                  : undoingAcceptance ? "Undo Acceptance" : "Yes, Change Status"}
             </Button>
           </DialogFooter>
         </DialogContent>

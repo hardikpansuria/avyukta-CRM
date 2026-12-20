@@ -69,10 +69,10 @@ export async function GET(
     session.role === "admin" && seriesId
       ? admin
           .from("quotation_revision_audit")
-          .select("*")
+          .select("*,created_at:occurred_at")
           .eq("org_id", session.org_id)
           .eq("quotation_series_id", seriesId)
-          .order("created_at", { ascending: false })
+          .order("occurred_at", { ascending: false })
       : Promise.resolve({ data: [] }),
   ]);
   const revisionCreatorIds = Array.from(new Set((seriesRevisions ?? []).map((row) => row.revision_created_by as string).filter(Boolean)));
@@ -93,6 +93,21 @@ export async function GET(
     : { data: null, error: null };
   if (revisionJobError) {
     return jsonError("Unable to fetch quotation job", 500);
+  }
+
+  // Only offer the correction for the accepted revision which owns this pending job.
+  let canUndoAcceptance = false;
+  if (
+    result.quotation.status === "accepted" &&
+    revisionJob?.job_status === "po_pending" &&
+    revisionJob.latest_accepted_quotation_id === id &&
+    await hasOrgPermission(session, "quotations", "edit") &&
+    !(await requireOwnedMutation(session, "quotations", [result.quotation.sales_rep_id]))
+  ) {
+    const eligibility = await admin.rpc("can_undo_pending_acceptance", {
+      p_org: session.org_id, p_quotation: id, p_job: revisionJob.id,
+    });
+    canUndoAcceptance = !eligibility.error && eligibility.data === true;
   }
 
   let revisionAcceptanceReview = null;
@@ -162,6 +177,7 @@ export async function GET(
     })),
     tax_warning: result.tax_warning ?? null,
     revision_job: revisionJob,
+    can_undo_acceptance: canUndoAcceptance,
     revision_acceptance_review: revisionAcceptanceReview,
   });
 }
