@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, SaveIcon } from "lucide-react";
+import { ArrowLeftIcon, PlusIcon, SaveIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +38,7 @@ import {
   QuotationStatusBadge,
   SectionCard,
 } from "./quotation-ui";
+import { QuickCustomerDialog } from "./quick-customer-dialog";
 import { ScopeBuilder } from "./scope-builder";
 
 type Profile = {
@@ -121,13 +122,19 @@ export function QuotationForm({
   mode,
   quotationId,
   currentUserName,
+  canCreateCustomer = false,
+  customerSalesperson,
 }: {
+  canCreateCustomer?: boolean;
+  customerSalesperson?: string;
   mode: "new" | "edit";
   quotationId?: string;
   currentUserName: string;
 }) {
   const router = useRouter();
   const initialQuoteDate = useRef(today()).current;
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
+  const [customerMessage, setCustomerMessage] = useState("");
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [contacts, setContacts] = useState<CustomerContact[]>([]);
   const [assignees, setAssignees] = useState<Assignee[]>([]);
@@ -294,7 +301,10 @@ export function QuotationForm({
           return;
         }
 
-        setCustomers(customersPayload?.customers ?? []);
+        setCustomers(current => {
+          const loaded = customersPayload?.customers ?? [];
+          return [...loaded, ...current.filter(row => !loaded.some(item => item.id === row.id))];
+        });
         setAssignees(assigneesPayload?.assignees ?? []);
       } catch {
         setError("Unable to load quotation lookups.");
@@ -380,25 +390,38 @@ export function QuotationForm({
     void loadQuotation();
   }, [mode, quotationId]);
 
+  const previewDate = mode === "new" ? quoteDate : null;
   useEffect(() => {
+    if (previewDate !== null) {
+      setTaxRate(0);
+      setTaxWarning(null);
+    }
     if (!selectedCustomerId) {
       return;
     }
 
+    const controller = new AbortController();
+    const query = previewDate === null ? "" : "?quotation_date=" + encodeURIComponent(previewDate);
     async function loadContacts() {
       try {
-        const response = await fetch(`/api/org/customers/${selectedCustomerId}`, {
+        const response = await fetch(`/api/org/customers/${selectedCustomerId}${query}`, {
+          signal: controller.signal,
           cache: "no-store",
         });
         const payload = (await response.json().catch(() => null)) as
-          | { contacts?: CustomerContact[]; error?: string }
+          | { contacts?: CustomerContact[]; tax?: { taxRate: number; warning: string | null }; error?: string }
           | null;
 
+        if (controller.signal.aborted) return;
         if (!response.ok) {
           setError(payload?.error ?? "Unable to load customer contacts.");
           return;
         }
 
+        if (payload?.tax) {
+          setTaxRate(payload.tax.taxRate);
+          setTaxWarning(payload.tax.warning);
+        }
         const activeContacts = (payload?.contacts ?? []).filter(
           (contact) => contact.status !== "deleted",
         );
@@ -409,12 +432,20 @@ export function QuotationForm({
           ),
         );
       } catch {
-        setError("Unable to load customer contacts.");
+        if (!controller.signal.aborted) setError("Unable to load customer contacts.");
       }
     }
 
     void loadContacts();
-  }, [selectedCustomerId]);
+    return () => controller.abort();
+  }, [selectedCustomerId, previewDate]);
+
+  function selectCustomer(id: string) {
+    setSelectedCustomerId(id);
+    setContacts([]);
+    setSelectedContactIds([]);
+    setCustomerMessage("");
+  }
 
   function toggleContact(contactId: string) {
     setSelectedContactIds((currentIds) => {
@@ -586,6 +617,21 @@ export function QuotationForm({
   );
 
   return (
+    <>
+    {creatingCustomer && <QuickCustomerDialog
+      customers={customers}
+      search={customerSearch}
+      salesperson={customerSalesperson}
+      onCancel={() => setCreatingCustomer(false)}
+      onCreated={customer => {
+        setCustomers(current => [customer, ...current.filter(item => item.id !== customer.id)]);
+        setCustomerSearch("");
+        selectCustomer(customer.id);
+        setCustomerMessage(customer.company_name + " created and selected.");
+        setCreatingCustomer(false);
+        setError(null);
+      }}
+    />}
     <form className="mx-auto max-w-6xl pb-10" onSubmit={handleSubmit}>
       <PageHeader
         description="Build the complete customer quotation and save everything as one draft."
@@ -662,7 +708,13 @@ export function QuotationForm({
         <SectionCard
           description="Choose the customer and contacts attached to this quotation."
           title="Customer Information"
+          action={canCreateCustomer && !isPersisted && (
+            <Button type="button" variant="outline" disabled={isSaving} onClick={() => setCreatingCustomer(true)}>
+              <PlusIcon /> New Customer
+            </Button>
+          )}
         >
+          {customerMessage && <p role="status" className="mb-3 text-sm text-emerald-700 dark:text-emerald-400">{customerMessage}</p>}
           <div className="grid gap-4 md:grid-cols-2">
             <FieldShell label="Search Customer">
               <Input
@@ -679,9 +731,7 @@ export function QuotationForm({
                 value={selectedCustomerId || "__empty"}
                 onValueChange={(value) => {
                   const nextValue = value === "__empty" ? "" : String(value);
-                  setSelectedCustomerId(nextValue);
-                  setContacts([]);
-                  setSelectedContactIds([]);
+                  selectCustomer(nextValue);
                 }}
               >
                 <SelectTrigger className="h-10 w-full rounded-md border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-900">
@@ -882,6 +932,7 @@ export function QuotationForm({
         </DialogContent>
       </Dialog>
     </form>
+    </>
   );
 }
 

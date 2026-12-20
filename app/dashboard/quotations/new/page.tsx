@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 
+import { isSalesRole } from "@/lib/auth/data-scope";
+import { hasOrgPermission } from "@/lib/auth/permissions";
 import { verifyOrgSession } from "@/lib/auth/verify-org-session";
 
 import { QuotationForm } from "../quotation-form";
@@ -24,5 +26,12 @@ export default async function NewQuotationPage() {
     redirect("/login");
   }
 
-  return <QuotationForm currentUserName={currentUserName(session)} mode="new" />;
+  return (
+    <QuotationForm
+      currentUserName={currentUserName(session)}
+      mode="new"
+      canCreateCustomer={await hasOrgPermission(session, "customers", "create")}
+      customerSalesperson={isSalesRole(session.role) ? session.user.id : undefined}
+    />
+  );
 }

@@ -301,7 +301,7 @@ export function FinalSections({
               value={formatCurrency(finalTotals.grand_total_before_tax)}
             />
             <SummaryLine
-              label="Tax"
+              label={taxWarning || !finalTotals.tax_rate ? "Tax" : `Tax (${finalTotals.tax_rate}%)`}
               value={formatCurrency(finalTotals.tax_amount)}
             />
             <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">

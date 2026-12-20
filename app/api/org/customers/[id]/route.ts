@@ -1,3 +1,4 @@
+import { getCustomerTaxInfo, getOptionalDate as quoteDateInput } from "@/lib/quotations/api";
 import { NextResponse } from "next/server";
 
 import { verifyOrgSession } from "@/lib/auth/verify-org-session";
@@ -183,7 +184,7 @@ function buildAddress(
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: RouteContext<"/api/org/customers/[id]">,
 ) {
   const session = await verifyOrgSession();
@@ -211,6 +212,21 @@ export async function GET(
 
   if (!customer) {
     return jsonError("Customer not found", 404);
+  }
+
+  const quoteDate = new URL(request.url).searchParams.get("quotation_date");
+  if (quoteDate !== null) {
+    const date = quoteDateInput(quoteDate, "Quotation date");
+    if (date.error) return jsonError(date.error, 400);
+    const [contacts, tax] = await Promise.all([
+      admin.from("customer_contacts")
+        .select("id,first_name,last_name,email,mobile_number,office_phone,status")
+        .eq("org_id", session.org_id).eq("customer_id", id).neq("status", "deleted")
+        .order("is_primary", { ascending: false }).order("first_name"),
+      getCustomerTaxInfo(admin, session.org_id, id, date.value),
+    ]);
+    if (contacts.error) return jsonError("Unable to load customer contacts.", 500);
+    return NextResponse.json({ contacts: contacts.data, tax });
   }
 
   const [

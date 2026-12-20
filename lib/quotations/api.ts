@@ -525,7 +525,7 @@ function normalizeProvinceCode(value: string | null | undefined) {
   return provinceMap.get(normalized) ?? null;
 }
 
-async function getCustomerTaxInfo(
+export async function getCustomerTaxInfo(
   admin: SupabaseClient,
   orgId: string,
   customerId: string,
