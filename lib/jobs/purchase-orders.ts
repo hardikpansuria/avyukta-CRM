@@ -1,3 +1,4 @@
+import { invoiceTotals } from "@/lib/invoices/payments";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type PurchaseOrderRow = {
@@ -35,6 +36,8 @@ type InvoiceRow = {
   job_id: string;
   invoice_number: string;
   invoice_amount: number | string;
+  total_paid: number | string;
+  outstanding_balance: number | string;
   status: string;
 };
 
@@ -61,18 +64,6 @@ function numeric(value: number | string | null | undefined) {
   return Number.isFinite(result) ? result : 0;
 }
 
-function invoiceTotals(invoices: InvoiceRow[]) {
-  return invoices.reduce(
-    (totals, invoice) => {
-      const value = numeric(invoice.invoice_amount);
-      totals.invoiced += value;
-      if (invoice.status === "payment_received") totals.paid += value;
-      if (invoice.status === "sent") totals.outstanding += value;
-      return totals;
-    },
-    { invoiced: 0, paid: 0, outstanding: 0 },
-  );
-}
 
 export async function getPurchaseOrderData(
   admin: SupabaseClient,
@@ -96,9 +87,9 @@ export async function getPurchaseOrderData(
       )
       .eq("org_id", orgId),
     admin
-      .from("job_invoices")
+      .from("job_invoice_summary")
       .select(
-        "id,purchase_order_id,job_id,invoice_number,invoice_amount,status",
+        "id,purchase_order_id,job_id,invoice_number,invoice_amount,status,total_paid,outstanding_balance",
       )
       .eq("org_id", orgId),
     admin

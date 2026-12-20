@@ -167,7 +167,7 @@ export default function OutstandingInvoicesPage() {
       ) : null}
       {!loading
         ? groups.map((group) => (
-            <Card key={group.customer_id}>
+            <Card key={`${group.customer_id}:${group.currency}`}>
               <CardHeader className="flex-row items-center justify-between">
                 <div>
                   <CardTitle>{group.customer_name}</CardTitle>

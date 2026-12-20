@@ -1,3 +1,4 @@
+import { validPaymentDate, remainingAfter } from "@/lib/invoices/payments";
 import { NextResponse } from "next/server";
 
 import { verifyOrgSession } from "@/lib/auth/verify-org-session";
@@ -17,91 +18,42 @@ export async function PATCH(
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
+    if (!body || typeof body !== "object") return jsonError("Invalid request body", 400);
   } catch {
     return jsonError("Invalid request body", 400);
   }
   const status = typeof body.status === "string" ? body.status : "";
-  if (!["draft", "sent", "payment_received"].includes(status)) {
-    return jsonError("Invalid invoice status", 400);
-  }
-  const denied = await requireOrgPermission(
-    session,
-    "invoices",
-    status === "payment_received" ? "record_payment" : "update_status",
-  );
+  const partial = status === "partial_payment_received";
+  const payment = partial || status === "payment_received";
+  if (!payment && status !== "sent") return jsonError("Invalid invoice status", 400);
+  const denied = await requireOrgPermission(session, "invoices", payment ? "record_payment" : "update_status");
   if (denied) return denied;
   const { invoiceId } = await context.params;
-  const admin = createAdminClient();
-  const { data: invoice, error } = await admin
-    .from("job_invoices")
-    .select("id,status")
-    .eq("id", invoiceId)
-    .eq("org_id", session.org_id)
-    .maybeSingle();
-  if (error) return jsonError("Unable to validate invoice", 500);
-  if (!invoice) return jsonError("Invoice not found", 404);
-  if (invoice.status === status) return NextResponse.json({ invoice });
-  const validTransition =
-    (invoice.status === "draft" && status === "sent") ||
-    (invoice.status === "sent" && status === "payment_received");
-  if (!validTransition) return jsonError("Invalid invoice status transition", 409);
+  const optional = (value: unknown) => typeof value === "string" ? value.trim() || null : null;
+  const date = optional(body.payment_date);
+  const key = optional(body.idempotency_key);
+  const amount = optional(body.payment_amount);
+  const expected = optional(body.expected_balance);
+  if (payment) {
+    if (!date || !validPaymentDate(date)) return jsonError("Enter a valid payment date", 400);
+    if (key && !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(key)) return jsonError("Invalid payment key", 400);
+    if (partial && (!key || !amount || remainingAfter("999999999999.99", amount) === null)) {
+      return jsonError("Enter a positive payment with up to two decimal places and a payment key", 400);
+    }
+    if (expected && !/^\d{1,12}(\.\d{1,2})?$/.test(expected)) return jsonError("Invalid balance", 400);
+  }
 
-  const updates: Record<string, unknown> = {
-    status,
-    updated_by: session.user.id,
-  };
-  if (status === "payment_received") {
-    const paymentDate =
-      typeof body.payment_date === "string" ? body.payment_date.trim() : "";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
-      return jsonError("Payment Date is required", 400);
-    }
-    updates.payment_date = paymentDate;
-    if (typeof body.payment_reference_number === "string") {
-      updates.payment_reference_number =
-        body.payment_reference_number.trim() || null;
-    }
-    if (typeof body.payment_notes === "string") {
-      updates.payment_notes = body.payment_notes.trim() || null;
-    }
+  const { data, error } = await createAdminClient().rpc("apply_invoice_status", {
+    p_org: session.org_id, p_invoice: invoiceId, p_actor: session.user.id,
+    p_status: status, p_date: payment ? date : null, p_amount: partial ? amount : null,
+    p_reference: optional(body.payment_reference_number), p_notes: optional(body.payment_notes),
+    p_key: key ?? crypto.randomUUID(), p_expected: expected,
+    p_notify: partial && body.notify_requester === true,
+  });
+  if (error) {
+    if (error.code === "P0002") return jsonError("Invoice not found", 404);
+    if (error.code === "P0001") return jsonError(error.message, 409);
+    return jsonError("Unable to update invoice. Retry with the same payment details.", 500);
   }
-  const { data: updated, error: updateError } = await admin
-    .from("job_invoices")
-    .update(updates)
-    .eq("id", invoiceId)
-    .eq("org_id", session.org_id)
-    .select("*")
-    .single();
-  if (updateError || !updated) {
-    return jsonError("Unable to update invoice status", 500);
-  }
-  const requestStatus =
-    status === "sent" ? "sent_to_customer" : status === "payment_received" ? "paid" : null;
-  if (requestStatus) {
-    const { data: invoiceRequest } = await admin
-      .from("invoice_requests")
-      .update({
-        status: requestStatus,
-        closed_at: requestStatus === "paid" ? new Date().toISOString() : null,
-        updated_by: session.user.id,
-      })
-      .eq("invoice_id", invoiceId)
-      .eq("org_id", session.org_id)
-      .select("id,requested_by,request_number")
-      .maybeSingle();
-    if (invoiceRequest?.requested_by) {
-      await admin.from("crm_notifications").insert({
-        org_id: session.org_id,
-        user_id: invoiceRequest.requested_by,
-        kind: requestStatus === "paid" ? "payment_received" : "invoice_sent",
-        title:
-          requestStatus === "paid"
-            ? `Payment received for invoice ${updated.invoice_number}`
-            : `Invoice ${updated.invoice_number} sent to customer`,
-        message: `Request IR-${String(invoiceRequest.request_number).padStart(3, "0")}`,
-        href: `/dashboard/invoices/${invoiceId}`,
-      });
-    }
-  }
-  return NextResponse.json({ invoice: updated });
+  return NextResponse.json({ invoice: data });
 }

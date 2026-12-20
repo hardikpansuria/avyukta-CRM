@@ -1,3 +1,4 @@
+import { invoiceTotals, matchesInvoiceStatus } from "@/lib/invoices/payments";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type InvoiceRow = {
@@ -8,7 +9,9 @@ type InvoiceRow = {
   invoice_date: string;
   currency: string;
   invoice_amount: number | string;
-  status: "draft" | "sent" | "payment_received";
+  total_paid: number | string;
+  outstanding_balance: number | string;
+  status: "draft" | "sent" | "partial_payment_received" | "payment_received";
   sent_at?: string | null;
   payment_date?: string | null;
   payment_reference_number?: string | null;
@@ -57,7 +60,7 @@ async function getInvoiceRelations(admin: SupabaseClient, orgId: string) {
   const [invoiceResult, poResult, jobResult, allocationResult, customerResult] =
     await Promise.all([
       admin
-        .from("job_invoices")
+        .from("job_invoice_summary")
         .select("*")
         .eq("org_id", orgId)
         .order("invoice_date", { ascending: false }),
@@ -150,7 +153,7 @@ export async function listInvoices(
       if (!includes(invoice.purchase_order?.po_number, filters.po)) return false;
       if (!includes(invoice.job?.job_number, filters.job)) return false;
       if (!includes(invoice.invoice_number, filters.invoice)) return false;
-      if (filters.status && invoice.status !== filters.status) return false;
+      if (!matchesInvoiceStatus(filters.status ?? "", invoice.status)) return false;
       if (filters.dateFrom && invoice.invoice_date < filters.dateFrom) return false;
       if (filters.dateTo && invoice.invoice_date > filters.dateTo) return false;
       if (filters.aging && invoice.aging_bucket !== filters.aging) return false;
@@ -165,16 +168,7 @@ export async function listInvoices(
     const poInvoices = data.invoices!.filter(
       (invoice) => invoice.purchase_order_id === poId,
     );
-    const totals = poInvoices.reduce(
-      (result, invoice) => {
-        const value = numeric(invoice.invoice_amount);
-        result.invoiced += value;
-        if (invoice.status === "payment_received") result.paid += value;
-        if (invoice.status === "sent") result.outstanding += value;
-        return result;
-      },
-      { invoiced: 0, paid: 0, outstanding: 0 },
-    );
+    const totals = invoiceTotals(poInvoices);
     return {
       purchase_order: po,
       customer: customers.get(po.customer_id as string) ?? null,
@@ -191,13 +185,13 @@ export async function getInvoiceDetail(
   invoiceId: string,
 ) {
   const { data: invoice, error: invoiceError } = await admin
-    .from("job_invoices")
+    .from("job_invoice_summary")
     .select("*")
     .eq("id", invoiceId)
     .eq("org_id", orgId)
     .maybeSingle();
   if (invoiceError || !invoice) return { error: invoiceError, invoice: null };
-  const [jobResult, poResult, allocationResult, documentResult, historyResult, requestResult] =
+  const [jobResult, poResult, allocationResult, documentResult, historyResult, requestResult, payments] =
     await Promise.all([
       admin
         .from("jobs")
@@ -235,8 +229,13 @@ export async function getInvoiceDetail(
         .eq("invoice_id", invoiceId)
         .eq("org_id", orgId)
         .maybeSingle(),
+      admin.from("job_invoice_payments")
+        .select("id,payment_amount,balance_after,payment_date,payment_reference_number,payment_notes,created_at,source,profiles(full_name)")
+        .eq("org_id", orgId).eq("invoice_id", invoiceId)
+        .order("created_at").order("id"),
     ]);
   const error =
+    payments.error ??
     jobResult.error ??
     poResult.error ??
     allocationResult.error ??
@@ -282,8 +281,7 @@ export async function getInvoiceDetail(
       status_history: historyResult.data ?? [],
       invoice_request: requestResult.data,
       ...invoiceAging(invoice),
-      outstanding_balance:
-        invoice.status === "sent" ? numeric(invoice.invoice_amount) : 0,
+      payments: payments.data ?? [],
     },
   };
 }

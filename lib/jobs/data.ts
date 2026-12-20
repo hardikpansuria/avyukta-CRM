@@ -1,3 +1,4 @@
+import { invoiceTotals } from "@/lib/invoices/payments";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type {
@@ -315,7 +316,7 @@ export async function getJobDetail(
       .eq("org_id", orgId)
       .maybeSingle(),
     admin
-      .from("job_invoices")
+      .from("job_invoice_summary")
       .select("*")
       .eq("job_id", jobId)
       .eq("org_id", orgId)
@@ -469,16 +470,7 @@ export async function getJobDetail(
   );
 
   const invoices = invoiceResult.data ?? [];
-  const totals = invoices.reduce(
-    (result, invoice) => {
-      const value = Number(invoice.invoice_amount ?? 0);
-      result.invoiced += value;
-      if (invoice.status === "payment_received") result.paid += value;
-      if (invoice.status === "sent") result.outstanding += value;
-      return result;
-    },
-    { invoiced: 0, paid: 0, outstanding: 0 },
-  );
+  const totals = invoiceTotals(invoices);
   const allocationTotal = Number(allocation?.total_po_amount ?? 0);
 
   return {

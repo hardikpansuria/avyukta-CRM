@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { invoiceLabel as title, remainingAfter } from "@/lib/invoices/payments";
+import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ArrowLeftIcon,
@@ -56,6 +57,19 @@ type Invoice = {
   days_outstanding: number;
   aging_bucket: string;
   outstanding_balance: number;
+  total_paid: number;
+  last_payment_date: string | null;
+  payments: Array<{
+    id: string;
+    payment_amount: number;
+    balance_after: number;
+    payment_date: string;
+    payment_reference_number: string | null;
+    payment_notes: string | null;
+    profiles: { full_name: string | null } | null;
+    created_at: string | null;
+    source: string;
+  }>;
   job?: { id: string; job_number?: string | null } | null;
   purchase_order?: { id: string; po_number?: string | null } | null;
   customer?: { company_name?: string | null } | null;
@@ -82,12 +96,6 @@ type InvoicePermissions = {
   can_record_payment: boolean;
 };
 
-function title(value: string) {
-  return value
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
 
 function money(value: number | string, currency: string) {
   return new Intl.NumberFormat("en-CA", {
@@ -105,10 +113,17 @@ export default function InvoiceDetailPage() {
     can_record_payment: false,
   });
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState("");
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const [pendingStatus, setPendingStatus] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const readOnly = useSearchParams().get("readonly") === "1";
+  const [amount, setAmount] = useState("");
+  const [paymentKey, setPaymentKey] = useState("");
+  const [notify, setNotify] = useState(false);
+  const partial = pendingStatus === "partial_payment_received";
+  const isPayment = partial || pendingStatus === "payment_received";
   const [paymentDate, setPaymentDate] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
@@ -120,6 +135,7 @@ export default function InvoiceDetailPage() {
     const controller = new AbortController();
     async function load() {
       setLoading(true);
+      setInvoice(null);
       try {
         const response = await fetch(`/api/org/job-invoices/${invoiceId}`, {
           cache: "no-store",
@@ -153,30 +169,53 @@ export default function InvoiceDetailPage() {
     return () => controller.abort();
   }, [invoiceId, refresh]);
 
+  function start(status: string) {
+    if (readOnly) return;
+    setConflict("");
+    setPaymentKey(crypto.randomUUID());
+    setAmount("");
+    setPaymentDate("");
+    setPaymentReference("");
+    setPaymentNotes("");
+    setNotify(false);
+    setError(null);
+    setPendingStatus(status);
+    setDialogOpen(true);
+  }
+
   async function confirmStatus() {
-    if (!pendingStatus || updating) return;
+    if (!pendingStatus || updating || readOnly || !invoice) return;
     setUpdating(true);
-    const response = await fetch(`/api/org/job-invoices/${invoiceId}/status`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status: pendingStatus,
-        payment_date: paymentDate,
-        payment_reference_number: paymentReference,
-        payment_notes: paymentNotes,
-      }),
-    });
-    const payload = (await response.json().catch(() => null)) as
-      | { error?: string }
-      | null;
-    if (!response.ok) {
-      setError(payload?.error ?? "Unable to update invoice status.");
-    } else {
+    setError(null);
+    try {
+      const response = await fetch(`/api/org/job-invoices/${invoiceId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: pendingStatus,
+          payment_date: paymentDate,
+          payment_reference_number: paymentReference,
+          payment_notes: paymentNotes,
+          payment_amount: partial ? amount : undefined,
+          idempotency_key: paymentKey,
+          expected_balance: String(invoice.outstanding_balance),
+          notify_requester: notify,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(payload?.error ?? "Unable to save. Please retry.");
+        if (response.status !== 409) return;
+        setConflict(payload?.error ?? "Balance changed. Please review the invoice.");
+      }
       setDialogOpen(false);
       setPendingStatus("");
-      setRefresh((value) => value + 1);
+      setRefresh(value => value + 1);
+    } catch {
+      setError("Could not confirm the result. Retry here with the same details or check payment history.");
+    } finally {
+      setUpdating(false);
     }
-    setUpdating(false);
   }
 
   async function openDocument(
@@ -200,7 +239,7 @@ export default function InvoiceDetailPage() {
   }
 
   async function upload() {
-    if (!uploadFile || uploading) return;
+    if (readOnly || !uploadFile || uploading) return;
     setUploading(true);
     const form = new FormData();
     form.set("file", uploadFile);
@@ -228,13 +267,9 @@ export default function InvoiceDetailPage() {
       </Alert>
     );
   }
-  const statusOptions =
-    invoice.status === "draft"
-      ? ["draft", "sent"]
-      : invoice.status === "sent"
-        ? ["sent", "payment_received"]
-        : ["payment_received"];
-
+  const remaining = remainingAfter(invoice.outstanding_balance, amount);
+  const canPay = !readOnly && permissions.can_record_payment &&
+    ["sent", "partial_payment_received"].includes(invoice.status);
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <Button
@@ -254,27 +289,22 @@ export default function InvoiceDetailPage() {
             {invoice.job?.job_number ?? "-"}
           </p>
         </div>
-        {(invoice.status === "draft" && permissions.can_update_status) ||
-        (invoice.status === "sent" && permissions.can_record_payment) ? (
-          <Select
-            value={invoice.status}
-            onValueChange={(value) => {
-              const next = String(value ?? "");
-              if (next !== invoice.status) {
-                setPendingStatus(next);
-                setDialogOpen(true);
-              }
-            }}
-          >
-            <SelectTrigger className="w-52"><SelectValue>{title(pendingStatus ?? invoice.status)}</SelectValue></SelectTrigger>
-            <SelectContent>
-              {statusOptions.map((status) => <SelectItem key={status} value={status}>{title(status)}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {readOnly && <Badge variant="outline">Read-only view</Badge>}
           <Badge variant="outline">{title(invoice.status)}</Badge>
-        )}
+          {!readOnly && invoice.status === "draft" && permissions.can_update_status &&
+            <Button onClick={() => start("sent")}>Mark as Sent</Button>}
+          {canPay && <Select value={null} onValueChange={value => { if (value) start(String(value)); }}>
+            <SelectTrigger><SelectValue placeholder="Record payment" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="payment_received">Fully Payment Received</SelectItem>
+              {invoice.outstanding_balance > 0 &&
+                <SelectItem value="partial_payment_received">Partial Payment Received</SelectItem>}
+            </SelectContent>
+          </Select>}
+        </div>
       </div>
+      {conflict && <Alert><AlertDescription>{conflict}</AlertDescription></Alert>}
       {error ? (
         <Alert>
           <AlertDescription>{error}</AlertDescription>
@@ -283,7 +313,7 @@ export default function InvoiceDetailPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           ["Invoice Amount", money(invoice.invoice_amount, invoice.currency)],
-          ["Status", title(invoice.status)],
+          ["Total Paid", money(invoice.total_paid, invoice.currency)],
           [
             "Outstanding",
             money(invoice.outstanding_balance, invoice.currency),
@@ -309,7 +339,7 @@ export default function InvoiceDetailPage() {
             {[
               ["Invoice Date", invoice.invoice_date],
               ["Sent Date", invoice.sent_at ? new Date(invoice.sent_at).toLocaleString("en-CA") : "-"],
-              ["Payment Date", invoice.payment_date ?? "-"],
+              ["Last Payment Date", invoice.last_payment_date ?? "-"],
               ["Payment Reference", invoice.payment_reference_number ?? "-"],
               ["PO Number", invoice.purchase_order?.po_number ?? "-"],
               ["Job Number", invoice.job?.job_number ?? "-"],
@@ -379,7 +409,7 @@ export default function InvoiceDetailPage() {
               </div>
             </div>
           ))}
-          {permissions.can_edit ? (
+          {!readOnly && permissions.can_edit ? (
           <div className="grid items-end gap-3 rounded-2xl border border-dashed p-4 sm:grid-cols-[1fr_auto]">
             <div className="space-y-2">
               <Label htmlFor="invoice-document">Upload Invoice PDF</Label>
@@ -401,6 +431,31 @@ export default function InvoiceDetailPage() {
             </Button>
           </div>
           ) : null}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Payment History</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {invoice.payments.length === 0 ? <p className="text-sm text-muted-foreground">No payments recorded.</p> :
+            <Table>
+              <TableHeader><TableRow>
+                {["Date", "Payment", "Balance after", "Reference", "Recorded by", "Recorded at", "Notes"].map(label =>
+                  <TableHead key={label}>{label}</TableHead>)}
+              </TableRow></TableHeader>
+              <TableBody>
+                {invoice.payments.map(row => <TableRow key={row.id}>
+                  <TableCell>{row.payment_date}</TableCell>
+                  <TableCell>{money(row.payment_amount, invoice.currency)}</TableCell>
+                  <TableCell>{money(row.balance_after, invoice.currency)}</TableCell>
+                  <TableCell>{row.payment_reference_number ?? "—"}</TableCell>
+                  <TableCell>{row.profiles?.full_name ?? "Unknown"}{row.source === "legacy" && " (historical)"}</TableCell>
+                  <TableCell>{row.created_at ? new Date(row.created_at).toLocaleString() : "Unknown"}</TableCell>
+                  <TableCell className="min-w-40 max-w-xs whitespace-pre-wrap break-words">{row.payment_notes ?? "—"}</TableCell>
+                </TableRow>)}
+              </TableBody>
+            </Table>}
         </CardContent>
       </Card>
       <Card>
@@ -444,22 +499,35 @@ export default function InvoiceDetailPage() {
       </Card>
 
       <Dialog
-        open={dialogOpen}
+        open={!readOnly && dialogOpen}
         onOpenChange={(open) => {
+          if (updating) return;
           setDialogOpen(open);
           if (!open) setPendingStatus("");
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Confirm invoice status</DialogTitle>
+            <DialogTitle>{isPayment ? title(pendingStatus) : "Confirm invoice status"}</DialogTitle>
             <DialogDescription>
-              Change {invoice.invoice_number} from {title(invoice.status)} to{" "}
-              {title(pendingStatus)}?
+              {invoice.invoice_number} · {isPayment
+                ? `Total ${money(invoice.invoice_amount, invoice.currency)} · Paid ${money(invoice.total_paid, invoice.currency)} · Outstanding ${money(invoice.outstanding_balance, invoice.currency)}`
+                : "Mark this invoice as sent?"}
             </DialogDescription>
           </DialogHeader>
-          {pendingStatus === "payment_received" ? (
+          {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+          {isPayment ? (
             <div className="space-y-4">
+              {partial ? <div className="space-y-2">
+                <Label htmlFor="amount" required>Payment Amount</Label>
+                <Input id="amount" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} />
+                {amount && <p className="text-sm" aria-live="polite">{remaining === null
+                  ? "Enter a positive amount up to the outstanding balance, with at most two decimal places."
+                  : "Remaining after payment: " + money(remaining, invoice.currency)}</p>}
+                {invoice.invoice_request && remaining !== "0.00" &&
+                  <label className="flex gap-2 text-sm"><input type="checkbox" checked={notify}
+                    onChange={event => setNotify(event.target.checked)} />Notify requester about this partial payment</label>}
+              </div> : <p>Confirm full settlement of {money(invoice.outstanding_balance, invoice.currency)}</p>}
               <div className="space-y-2">
                 <Label htmlFor="payment-date" required>Payment Date</Label>
                 <Input
@@ -481,7 +549,7 @@ export default function InvoiceDetailPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="payment-notes">Payment Notes</Label>
+                <Label htmlFor="payment-notes">Additional Notes (optional)</Label>
                 <Textarea
                   id="payment-notes"
                   value={paymentNotes}
@@ -505,11 +573,11 @@ export default function InvoiceDetailPage() {
               disabled={
                 updating ||
                 !pendingStatus ||
-                (pendingStatus === "payment_received" && !paymentDate)
+                (isPayment && !paymentDate) || (partial && remaining === null)
               }
               onClick={() => void confirmStatus()}
             >
-              {updating ? "Saving..." : "Yes, Change Status"}
+              {updating ? "Saving..." : isPayment ? "Save Payment" : "Yes, Change Status"}
             </Button>
           </DialogFooter>
         </DialogContent>

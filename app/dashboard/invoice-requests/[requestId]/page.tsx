@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowLeftIcon, CalendarClockIcon, DownloadIcon, FileUpIcon, Trash2Icon } from "lucide-react";
 
@@ -87,11 +87,13 @@ export default function InvoiceRequestDetailPage() {
   const { requestId } = useParams<{ requestId: string }>();
   const router = useRouter();
   const [detail, setDetail] = useState<RequestDetail | null>(null);
-  const [permissions, setPermissions] = useState<Permissions | null>(null);
+  const readOnly = useSearchParams().get('readonly') === '1';
+  const [allowed, setPermissions] = useState<Permissions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
   const [updating, setUpdating] = useState(false);
+  const permissions = readOnly ? null : allowed;
   const [editing, setEditing] = useState(false);
   const [description, setDescription] = useState("");
   const [comments, setComments] = useState("");
@@ -101,6 +103,7 @@ export default function InvoiceRequestDetailPage() {
     const controller = new AbortController();
     async function load() {
       setLoading(true);
+      setDetail(null);
       try {
         const response = await fetch(`/api/org/invoice-requests/${requestId}`, { cache: "no-store", signal: controller.signal });
         const payload = (await response.json().catch(() => null)) as { request?: RequestDetail; permissions?: Permissions; error?: string } | null;
@@ -159,6 +162,7 @@ export default function InvoiceRequestDetailPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <Button nativeButton={false} render={<Link href="/dashboard/invoice-requests" />} variant="ghost"><ArrowLeftIcon />Back to Requests</Button>
+      {readOnly && <p className="text-sm font-medium">Read-only view</p>}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div><p className="text-sm text-zinc-500">Invoice Request</p><h1 className="text-2xl font-semibold">IR-{String(detail.request_number).padStart(3, "0")}</h1><p className="mt-1 text-sm text-zinc-500">{detail.customer_name_snapshot} · Job {detail.job_number_snapshot ?? "-"}</p></div>
         <div className="flex flex-wrap gap-2">
@@ -166,7 +170,7 @@ export default function InvoiceRequestDetailPage() {
           {permissions?.can_edit ? <Button onClick={() => setEditing((value) => !value)} variant="outline">{editing ? "Cancel Edit" : "Edit Request"}</Button> : null}
           {permissions?.can_process && detail.status === "pending" ? <Button disabled={updating} onClick={() => void patch({ status: "under_review" })}>Start Review</Button> : null}
           {permissions?.can_create_invoice && detail.status === "under_review" ? <Button nativeButton={false} render={<Link href={`/dashboard/invoices/new?requestId=${detail.id}`} />}><FileUpIcon />Upload Invoice</Button> : null}
-          {detail.invoice ? <Button nativeButton={false} render={<Link href={`/dashboard/invoices/${detail.invoice.id}`} />} variant="outline">Open {detail.invoice.invoice_number}</Button> : null}
+          {detail.invoice ? <Button nativeButton={false} render={<Link href={`/dashboard/invoices/${detail.invoice.id}${readOnly ? "?readonly=1" : ""}`} />} variant="outline">Open {detail.invoice.invoice_number}</Button> : null}
           {permissions?.can_archive && ["pending", "under_review"].includes(detail.status) ? <Button disabled={updating} onClick={() => void patch({ status: "archived" })} variant="outline">Archive</Button> : null}
           {permissions?.can_reopen && detail.status === "archived" ? <Button disabled={updating} onClick={() => void patch({ status: "pending" })}>Reopen</Button> : null}
           {permissions?.can_delete && !detail.invoice ? <Button aria-label="Delete request" disabled={updating} onClick={() => void remove()} size="icon" variant="outline"><Trash2Icon /></Button> : null}
@@ -186,7 +190,7 @@ export default function InvoiceRequestDetailPage() {
           </dl></CardContent></Card>
           <Card><CardHeader><CardTitle>Billing instructions</CardTitle></CardHeader><CardContent className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-3">{[["Invoice Type", title(detail.invoice_type)], ["Amount Method", title(detail.amount_type)], ["Amount to Invoice", money(detail.requested_amount, detail.currency)]].map(([label, value]) => <div key={label}><p className="text-xs uppercase tracking-wide text-zinc-500">{label}</p><p className="mt-1 font-semibold">{value}</p></div>)}</div>
-            {editing ? <>
+            {!readOnly && editing ? <>
               <div className="space-y-2"><Label htmlFor="edit-description" required>Billing Description</Label><Textarea id="edit-description" required value={description} onChange={(event) => setDescription(event.target.value)} /></div>
               <div className="space-y-2"><Label>Items to Include</Label><div className="grid gap-2 sm:grid-cols-2">{Object.entries(itemLabels).map(([value, label]) => <label className="flex items-center gap-2 text-sm" key={value}><Checkbox checked={items.includes(value)} onChange={(event) => setItems((current) => event.target.checked ? [...current, value] : current.filter((item) => item !== value))} />{label}</label>)}</div></div>
               <div className="space-y-2"><Label htmlFor="edit-comments">Comments for Accounts</Label><Textarea id="edit-comments" value={comments} onChange={(event) => setComments(event.target.value)} /></div>
@@ -208,7 +212,7 @@ export default function InvoiceRequestDetailPage() {
         </div>
         <div className="space-y-6">
           <Card><CardHeader><CardTitle>Accounts invoice entry</CardTitle></CardHeader><CardContent>
-            {detail.invoice ? <p className="text-sm">Invoice <Link className="font-semibold hover:underline" href={`/dashboard/invoices/${detail.invoice.id}`}>{detail.invoice.invoice_number}</Link> is linked to this request.</p> : detail.status === "under_review" && permissions?.can_create_invoice ? <><p className="text-sm text-zinc-500">Create the invoice in the company invoice system, then upload its PDF copy and record the invoice details in CRM.</p><Button className="mt-4" nativeButton={false} render={<Link href={`/dashboard/invoices/new?requestId=${detail.id}`} />}><FileUpIcon />Upload Invoice Copy</Button></> : <p className="text-sm text-zinc-500">Accounts can upload an invoice after starting review.</p>}
+            {detail.invoice ? <p className="text-sm">Invoice <Link className="font-semibold hover:underline" href={`/dashboard/invoices/${detail.invoice.id}${readOnly ? "?readonly=1" : ""}`}>{detail.invoice.invoice_number}</Link> is linked to this request.</p> : detail.status === "under_review" && permissions?.can_create_invoice ? <><p className="text-sm text-zinc-500">Create the invoice in the company invoice system, then upload its PDF copy and record the invoice details in CRM.</p><Button className="mt-4" nativeButton={false} render={<Link href={`/dashboard/invoices/new?requestId=${detail.id}`} />}><FileUpIcon />Upload Invoice Copy</Button></> : <p className="text-sm text-zinc-500">Accounts can upload an invoice after starting review.</p>}
           </CardContent></Card>
           <Card><CardHeader><CardTitle>Workflow History</CardTitle></CardHeader><CardContent className="space-y-4">
             {detail.status_history.map((event, index) => <div className="flex gap-3" key={event.id}><div className="flex flex-col items-center"><span className="mt-1 size-2 rounded-full bg-zinc-950" />{index < detail.status_history.length - 1 ? <span className="h-full w-px bg-zinc-200" /> : null}</div><div className="pb-4"><p className="text-sm font-medium">{title(event.previous_status ?? "created")} → {title(event.new_status)}</p><p className="mt-1 flex items-center gap-1 text-xs text-zinc-500"><CalendarClockIcon className="size-3" />{new Date(event.changed_at).toLocaleString("en-CA")} · {event.actor?.full_name ?? event.actor?.email ?? "System"}</p></div></div>)}

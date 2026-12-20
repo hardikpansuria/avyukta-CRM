@@ -1,3 +1,4 @@
+import { invoiceLabel } from "@/lib/invoices/payments";
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -95,7 +96,7 @@ export type DashboardData = {
   recentQuotes: Array<{ id: string; number: string; customer: string; salesperson: string; value: number; status: string; date: string }>;
   revisions: Array<{ id: string; poId: string; poNumber: string; customer: string; revision: number; original: number; revised: number; difference: number; date: string }>;
   activities: Array<{ id: string; description: string; href: string | null; date: string }>;
-  notifications: Array<{ id: string; title: string; message: string | null; href: string | null; read: boolean; date: string }>;
+  unreadNotifications: number;
   topCustomers: Array<{ id: string; name: string; value: number; outstanding: number }>;
 };
 
@@ -135,7 +136,7 @@ export async function getDashboardData(
       admin.from("jobs").select("id,customer_id,latest_accepted_quotation_id,job_number,job_status,salesperson_id,accepted_at,created_at,latest_work_completion_id").eq("org_id", orgId),
       admin.from("job_purchase_orders").select("id,customer_id,po_number,po_received_date,combined_po_total,current_po_total,created_at,current_revision_number").eq("org_id", orgId),
       admin.from("job_purchase_order_allocations").select("purchase_order_id,job_id,project_name_snapshot,total_po_amount").eq("org_id", orgId),
-      admin.from("job_invoices").select("id,job_id,purchase_order_id,invoice_number,invoice_date,invoice_amount,status,sent_at,payment_date,created_at").eq("org_id", orgId),
+      admin.from("job_invoice_summary").select("id,job_id,purchase_order_id,invoice_number,invoice_date,invoice_amount,total_paid,outstanding_balance,status,sent_at,payment_date,created_at").eq("org_id", orgId),
       admin.from("job_work_completions").select("id,job_id,completion_date,completed_at,reopened_at").eq("org_id", orgId),
       admin.from("org_members").select("user_id,role,status").eq("org_id", orgId).eq("status", "active"),
       admin.from("employee_directory").select("id,system_user_id,employee_name,employee_role,employee_status").eq("org_id", orgId).eq("employee_status", "active"),
@@ -143,7 +144,7 @@ export async function getDashboardData(
       admin.from("public_calendar_event_participants").select("event_id,employee_id").eq("org_id", orgId),
       admin.from("job_purchase_order_revisions").select("id,purchase_order_id,revision_number,revision_date,previous_po_amount,revised_po_amount,difference_amount").eq("org_id", orgId).gt("revision_number", 0).order("revision_date", { ascending: false }).limit(8),
       admin.from("customer_activities").select("id,description,linked_record_type,linked_record_id,occurred_at").eq("org_id", orgId).order("occurred_at", { ascending: false }).limit(10),
-      admin.from("crm_notifications").select("id,title,message,href,read_at,created_at").eq("org_id", orgId).eq("user_id", session.user.id).order("created_at", { ascending: false }).limit(8),
+      admin.from("crm_notifications").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("user_id", session.user.id).is("read_at", null),
       admin.from("unbilled_job_balances").select("job_id,remaining_unbilled_amount").eq("org_id", orgId),
     ]);
 
@@ -166,7 +167,7 @@ export async function getDashboardData(
   const participants = resultRows(participantsR, "calendar participants");
   const revisionRows = resultRows(revisionsR, "PO revisions");
   const activityRows = resultRows(activitiesR, "activity");
-  const notificationRows = resultRows(notificationsR, "notifications");
+  resultRows(notificationsR, "notifications");
   const unbilledRows = resultRows(unbilledR, "unbilled jobs").filter(
     (row) => numeric(row.remaining_unbilled_amount) > 0,
   );
@@ -207,7 +208,7 @@ export async function getDashboardData(
     ),
   );
   const readyJobs = completedJobs.filter((job) => !invoiceJobIds.has(text(job.id)));
-  const outstanding = invoices.filter((invoice) => invoice.status === "sent");
+  const outstanding = invoices.filter((invoice) => (invoice.status === "sent" || invoice.status === "partial_payment_received") && numeric(invoice.outstanding_balance) > 0);
   const overdueInvoices = outstanding.filter((invoice) => dateDiffDays(text(invoice.sent_at, text(invoice.invoice_date, ""))) > 30);
   const dueThisWeekInvoices = outstanding.filter((invoice) => {
     const age = dateDiffDays(text(invoice.sent_at, text(invoice.invoice_date, "")));
@@ -239,7 +240,7 @@ export async function getDashboardData(
     const customer = job ? customerById.get(text(job.customer_id)) : undefined;
     return {
       id: text(invoice.id), number: text(invoice.invoice_number), customerId: text(job?.customer_id),
-      customer: text(customer?.company_name, "Unknown customer"), amount: numeric(invoice.invoice_amount),
+      customer: text(customer?.company_name, "Unknown customer"), amount: numeric(invoice.outstanding_balance),
       date: text(invoice.invoice_date, ""), status: text(invoice.status),
       daysOutstanding: dateDiffDays(text(invoice.sent_at, text(invoice.invoice_date, ""))),
     };
@@ -278,14 +279,13 @@ export async function getDashboardData(
   });
 
   const readyValue = readyJobs.reduce((sum, job) => sum + numeric(allocationByJob.get(text(job.id))?.total_po_amount), 0);
-  const paidInvoices = filteredInvoices.filter((invoice) => invoice.status === "payment_received");
   const invoicePipeline = [
     { key: "ready", label: "Ready", count: readyJobs.length, value: readyValue },
-    ...["draft", "sent", "payment_received"].map((key) => {
-      const rows = key === "sent" ? outstanding : filteredInvoices.filter((invoice) => invoice.status === key);
-      return { key, label: key === "payment_received" ? "Paid" : key[0].toUpperCase() + key.slice(1), count: rows.length, value: rows.reduce((sum, row) => sum + numeric(row.invoice_amount), 0) };
+    ...["draft", "sent", "partial_payment_received", "payment_received"].map((key) => {
+      const rows = key === "sent" ? outstanding.filter(row => row.status === key) : filteredInvoices.filter((invoice) => invoice.status === key);
+      return { key, label: invoiceLabel(key), count: rows.length, value: rows.reduce((sum, row) => sum + numeric(row.invoice_amount), 0) };
     }),
-    { key: "overdue", label: "Overdue", count: overdueInvoices.length, value: overdueInvoices.reduce((sum, row) => sum + numeric(row.invoice_amount), 0) },
+    { key: "overdue", label: "Overdue", count: overdueInvoices.length, value: overdueInvoices.reduce((sum, row) => sum + numeric(row.outstanding_balance), 0) },
   ];
 
   const holidayEventIds = new Set(events.filter((event) => event.event_type === "employee_holiday").map((event) => text(event.id)));
@@ -330,11 +330,11 @@ export async function getDashboardData(
         0,
       ),
       invoiced: filteredInvoices.reduce((sum, row) => sum + numeric(row.invoice_amount), 0),
-      paid: paidInvoices.reduce((sum, row) => sum + numeric(row.invoice_amount), 0),
-      outstanding: outstanding.reduce((sum, row) => sum + numeric(row.invoice_amount), 0),
-      overdue: overdueInvoices.reduce((sum, row) => sum + numeric(row.invoice_amount), 0),
+      paid: filteredInvoices.reduce((sum, row) => sum + numeric(row.total_paid), 0),
+      outstanding: outstanding.reduce((sum, row) => sum + numeric(row.outstanding_balance), 0),
+      overdue: overdueInvoices.reduce((sum, row) => sum + numeric(row.outstanding_balance), 0),
       overdueCount: overdueInvoices.length,
-      dueThisWeek: dueThisWeekInvoices.reduce((sum, row) => sum + numeric(row.invoice_amount), 0),
+      dueThisWeek: dueThisWeekInvoices.reduce((sum, row) => sum + numeric(row.outstanding_balance), 0),
       employees: employees.length,
       workingToday: workingEmployeeIds.size,
       holidayToday: holidayEmployeeIds.size,
@@ -367,7 +367,7 @@ export async function getDashboardData(
       return { id: text(revision.id), poId: text(revision.purchase_order_id), poNumber: text(po?.po_number), customer: text(customerById.get(text(po?.customer_id))?.company_name, "Unknown customer"), revision: numeric(revision.revision_number), original: numeric(revision.previous_po_amount), revised: numeric(revision.revised_po_amount), difference: numeric(revision.difference_amount), date: text(revision.revision_date, "") };
     }),
     activities: activityRows.map((row) => ({ id: text(row.id), description: text(row.description), href: activityHref(row), date: text(row.occurred_at, "") })),
-    notifications: notificationRows.map((row) => ({ id: text(row.id), title: text(row.title), message: typeof row.message === "string" ? row.message : null, href: typeof row.href === "string" ? row.href : null, read: Boolean(row.read_at), date: text(row.created_at, "") })),
+    unreadNotifications: notificationsR.count ?? 0,
     topCustomers: Array.from(customerTotals.values()).filter((row) => row.value > 0 || row.outstanding > 0).sort((a, b) => b.value - a.value).slice(0, 6),
   };
 }

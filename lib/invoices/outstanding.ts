@@ -1,7 +1,9 @@
+import { centsToMoney, moneyToCents } from "./exact-money";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type OutstandingInvoiceRow = {
   invoice_id: string;
+  currency: string;
   org_id: string;
   purchase_order_id: string;
   po_number?: string | null;
@@ -74,11 +76,12 @@ export async function getOutstandingReceivables(
     const enriched = {
       ...invoice,
       customer_name: customer?.company_name ?? "Unknown Customer",
-      currency: customer?.currency ?? "CAD",
+      currency: invoice.currency ?? customer?.currency ?? "CAD",
       aging_bucket: agingBucket(invoice.days_outstanding),
     };
+    const groupKey = `${invoice.customer_id}:${enriched.currency}`;
     const existing: OutstandingCustomerGroup =
-      groupMap.get(invoice.customer_id) ?? {
+      groupMap.get(groupKey) ?? {
         customer_id: invoice.customer_id,
         customer_name: enriched.customer_name,
         currency: enriched.currency,
@@ -86,8 +89,8 @@ export async function getOutstandingReceivables(
         invoices: [],
       };
     existing.invoices.push(enriched);
-    existing.total_outstanding += Number(invoice.outstanding_balance ?? 0);
-    groupMap.set(invoice.customer_id, existing);
+    existing.total_outstanding = Number(centsToMoney(moneyToCents(existing.total_outstanding) + moneyToCents(invoice.outstanding_balance)));
+    groupMap.set(groupKey, existing);
   });
   const groups = Array.from(groupMap.values()).sort((a, b) =>
     a.customer_name.localeCompare(b.customer_name),
@@ -95,10 +98,10 @@ export async function getOutstandingReceivables(
   return {
     error: null,
     groups,
-    grand_total: groups.reduce(
-      (sum, group) => sum + group.total_outstanding,
-      0,
-    ),
+    grand_total: Number(centsToMoney(groups.reduce(
+      (sum, group) => sum + moneyToCents(group.total_outstanding),
+      BigInt(0),
+    ))),
     invoice_count: invoices.length,
   };
 }

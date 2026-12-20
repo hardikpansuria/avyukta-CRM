@@ -1,5 +1,7 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -35,6 +37,9 @@ type Invoice = {
   id: string;
   invoice_number: string;
   invoice_date: string;
+  total_paid: number | string;
+  outstanding_balance: number | string;
+  last_payment_date: string | null;
   invoice_amount: number | string;
   currency: string;
   status: string;
@@ -66,18 +71,15 @@ function money(value: number | string, currency: string) {
   }).format(Number(value ?? 0));
 }
 
-function title(value: string) {
-  return value
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
 
 const invoiceStatusLabels: Record<string, string> = {
   all: "All statuses",
   draft: "Draft",
   sent: "Sent",
-  payment_received: "Payment Received",
+  partial_payment_received: "Partial Payment Received",
+  collectible: "Awaiting payment",
+  collected: "Payments recorded",
+  payment_received: "Fully Payment Received",
 };
 
 const agingBucketLabels: Record<string, string> = {
@@ -91,12 +93,13 @@ const agingBucketLabels: Record<string, string> = {
 
 export default function InvoicesPage() {
   const [groups, setGroups] = useState<Group[]>([]);
+  const search = useSearchParams();
   const [filters, setFilters] = useState({
     customer: "",
     po: "",
     job: "",
     invoice: "",
-    status: "",
+    status: Object.hasOwn(invoiceStatusLabels, search.get("status") ?? "") && search.get("status") !== "all" ? search.get("status")! : "",
     dateFrom: "",
     dateTo: "",
     aging: "",
@@ -276,7 +279,10 @@ export default function InvoicesPage() {
               <SelectItem value="all">All statuses</SelectItem>
               <SelectItem value="draft">Draft</SelectItem>
               <SelectItem value="sent">Sent</SelectItem>
-              <SelectItem value="payment_received">Payment Received</SelectItem>
+              <SelectItem value="collectible">Awaiting payment</SelectItem>
+              <SelectItem value="collected">Payments recorded</SelectItem>
+              <SelectItem value="partial_payment_received">Partial Payment Received</SelectItem>
+              <SelectItem value="payment_received">Fully Payment Received</SelectItem>
             </SelectContent>
           </Select>
           <Select
@@ -400,6 +406,9 @@ export default function InvoicesPage() {
                       <TableHead>Invoice Number</TableHead>
                       <TableHead>Invoice Date</TableHead>
                       <TableHead>Amount</TableHead>
+                      <TableHead>Total paid</TableHead>
+                      <TableHead>Outstanding</TableHead>
+                      <TableHead>Last payment</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Days Outstanding</TableHead>
                       <TableHead>Action</TableHead>
@@ -428,8 +437,13 @@ export default function InvoicesPage() {
                           {money(invoice.invoice_amount, invoice.currency)}
                         </TableCell>
                         <TableCell>
+                          {money(invoice.total_paid, invoice.currency)}
+                        </TableCell>
+                        <TableCell>{money(invoice.outstanding_balance, invoice.currency)}</TableCell>
+                        <TableCell>{invoice.last_payment_date ?? "—"}</TableCell>
+                        <TableCell>
                           <Badge variant="outline">
-                            {title(invoice.status)}
+                            {invoiceStatusLabels[invoice.status]}
                           </Badge>
                         </TableCell>
                         <TableCell>

@@ -93,7 +93,7 @@ function OutstandingPdf({
           <Text style={styles.cAging}>Aging</Text>
         </View>
         {groups.map((group) => (
-          <View key={group.customer_id} wrap={false}>
+          <View key={`${group.customer_id}:${group.currency}`} wrap={false}>
             <View style={styles.customer}>
               <Text>{group.customer_name}</Text>
               <Text>

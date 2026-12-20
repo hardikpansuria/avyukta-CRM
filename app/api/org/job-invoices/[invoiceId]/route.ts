@@ -119,6 +119,7 @@ export async function PATCH(
   const { data: updated, error: updateError } = await admin
     .from("job_invoices")
     .update(updates)
+    .eq("status", "draft")
     .eq("id", invoiceId)
     .eq("org_id", session.org_id)
     .select("*")

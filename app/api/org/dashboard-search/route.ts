@@ -1,3 +1,4 @@
+import { invoiceLabel } from "@/lib/invoices/payments";
 import { NextResponse } from "next/server";
 
 import { getEffectivePermissionKeys } from "@/lib/auth/permissions";
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
   rows<{ id: string; quotation_number: string; project_name?: string | null; status: string }>(quotations).forEach((row) => results.push({ id: row.id, kind: "Quotation", title: row.quotation_number, subtitle: row.project_name || row.status.replaceAll("_", " "), href: `/dashboard/quotations/${row.id}` }));
   rows<{ id: string; po_number: string; current_revision_number: number }>(purchaseOrders).forEach((row) => results.push({ id: row.id, kind: "Purchase Order", title: row.po_number, subtitle: row.current_revision_number ? `Revision ${row.current_revision_number}` : "Original PO", href: `/dashboard/jobs/purchase-orders/${row.id}` }));
   rows<{ id: string; job_number?: string | null; job_status: string }>(jobs).forEach((row) => results.push({ id: row.id, kind: "Job", title: row.job_number ?? "Pending job number", subtitle: row.job_status.replaceAll("_", " "), href: `/dashboard/jobs/${row.id}` }));
-  rows<{ id: string; invoice_number: string; status: string }>(invoices).forEach((row) => results.push({ id: row.id, kind: "Invoice", title: row.invoice_number, subtitle: row.status.replaceAll("_", " "), href: `/dashboard/invoices/${row.id}` }));
+  rows<{ id: string; invoice_number: string; status: string }>(invoices).forEach((row) => results.push({ id: row.id, kind: "Invoice", title: row.invoice_number, subtitle: invoiceLabel(row.status), href: `/dashboard/invoices/${row.id}` }));
   rows<{ id: string; employee_name: string; employee_role: string }>(employees).forEach((row) => results.push({ id: row.id, kind: "Employee", title: row.employee_name, subtitle: row.employee_role.replaceAll("_", " "), href: `/dashboard/employees/${row.id}` }));
   rows<{ id: string; company_name: string }>(suppliers).forEach((row) => results.push({ id: row.id, kind: "Supplier", title: row.company_name, subtitle: "Supplier", href: "/dashboard/supplier-price-library/suppliers" }));
   rows<{ id: string; file_name: string; document_type: string; purchase_order_id: string }>(poDocuments).forEach((row) => results.push({ id: row.id, kind: "Document", title: row.file_name, subtitle: `Purchase order · ${row.document_type.replaceAll("_", " ")}`, href: `/dashboard/jobs/purchase-orders/${row.purchase_order_id}` }));

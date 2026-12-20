@@ -1,3 +1,4 @@
+import { NotificationBell } from "./notification-bell";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { ReactNode } from "react";
@@ -139,7 +140,7 @@ export default async function DashboardLayout({
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-950 dark:bg-zinc-950 dark:text-zinc-50">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-zinc-200 bg-white md:flex md:flex-col dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex h-24 items-center gap-3 border-b border-zinc-200 px-5 dark:border-zinc-800">
+        <div className="flex h-24 items-center gap-3 border-b border-zinc-200 pl-5 pr-16 dark:border-zinc-800">
           <OrganizationLogo name={session.org_name} src={logoUrl} />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{session.org_name}</p>
@@ -172,9 +173,9 @@ export default async function DashboardLayout({
 
       <div className="md:pl-64">
         <AccessDeniedWarning />
-        <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur md:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
-          <div className="flex h-24 items-center justify-between gap-3 px-4">
-            <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur md:contents dark:border-zinc-800 dark:bg-zinc-950/95">
+          <div className="flex h-24 items-center justify-between gap-3 px-4 md:contents">
+            <div className="flex min-w-0 items-center gap-3 md:hidden">
               <OrganizationLogo name={session.org_name} src={logoUrl} />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">
@@ -185,9 +186,10 @@ export default async function DashboardLayout({
                 </p>
               </div>
             </div>
-            <SignOutButton compact />
+            <NotificationBell />
+            <div className="md:hidden"><SignOutButton compact /></div>
           </div>
-          <div className="overflow-x-auto border-t border-zinc-100 px-3 py-2 dark:border-zinc-900">
+          <div className="overflow-x-auto md:hidden border-t border-zinc-100 px-3 py-2 dark:border-zinc-900">
             <DashboardNavigation links={links} mobile />
           </div>
         </header>

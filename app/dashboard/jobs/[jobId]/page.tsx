@@ -1,4 +1,5 @@
 "use client";
+import { invoiceLabel } from "@/lib/invoices/payments";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -466,7 +467,7 @@ export default function JobDetailPage() {
                       {money(invoice.invoice_amount, currency)}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline">{title(invoice.status)}</Badge>
+                      <Badge variant="outline">{invoiceLabel(invoice.status)}</Badge>
                     </TableCell>
                   </TableRow>
                 ))}
