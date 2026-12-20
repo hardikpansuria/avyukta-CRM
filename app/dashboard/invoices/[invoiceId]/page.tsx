@@ -296,7 +296,11 @@ export default function InvoiceDetailPage() {
             <Button onClick={() => start("sent")}>Mark as Sent</Button>}
           {canPay && <Select value={null} onValueChange={value => { if (value) start(String(value)); }}>
             <SelectTrigger><SelectValue placeholder="Record payment" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent
+              align="end"
+              alignItemWithTrigger={false}
+              className="w-64 max-w-[calc(100vw-2rem)] [&_[data-slot=select-item]>span]:whitespace-normal"
+            >
               <SelectItem value="payment_received">Fully Payment Received</SelectItem>
               {invoice.outstanding_balance > 0 &&
                 <SelectItem value="partial_payment_received">Partial Payment Received</SelectItem>}
